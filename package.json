@@ -1,10 +1,21 @@
 {
     "name": "@its2uraps/swpromise",
-    "version": "1.0.3",
-    "description": "Switchable Promises, This module is an simple implementation of switch and case style statement on a promise chain.",
+    "version": "2.0.0-beta.1",
+    "description": "Reusable switch cases for promises and plain values, with async predicates, object matching and TypeScript inference.",
     "main": "index.js",
+    "types": "index.d.ts",
+    "files": [
+        "index.js",
+        "index.d.ts",
+        "examples"
+    ],
     "scripts": {
-        "test": "cd examples && node test.js"
+        "test": "node --test && npm run test:types",
+        "test:types": "tsc -p type-tests",
+        "bench:memory": "node benchmark/memory.js"
+    },
+    "devDependencies": {
+        "typescript": "5.9.3"
     },
     "repository": {
         "type": "git",
@@ -14,8 +25,10 @@
         "switch",
         "case",
         "promise",
-        "switchable",
-        "promise"
+        "swpromise",
+        "pattern-matching",
+        "async",
+        "typescript"
     ],
     "author": "PhilMc <its2uraps@gmail.com> (https://github.com/its2mc/)",
     "license": "MIT",

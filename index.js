@@ -26,107 +26,164 @@
 
 "use strict";
 
-// Import utils lib.. This includes the buffer object and
-// other helper tools that will be added on
+// Keep the original loose comparison opt-in via .case().
+const looseEqual = (value, expected) => value == expected;
+const strictEqual = (value, expected) => value === expected;
+const greater = (value, limit) => value > limit;
+const less = (value, limit) => value < limit;
+const check = (value, predicate) => predicate(value);
+const noop = () => {};
 
-module.exports = (() => {
+function matchesProperties(value, entries) {
+    if (value === null || typeof value !== "object") return false;
+    for (const [key, expected] of entries) {
+        if (!Object.prototype.hasOwnProperty.call(value, key) || value[key] !== expected) return false;
+    }
+    return true;
+}
 
-    if (typeof Promise == "function") {
+class Matcher {
+    #last;
+    #fallback;
 
-        class sPromise extends Promise {
+    constructor(last, fallback = noop) {
+        this.#last = last;
+        this.#fallback = fallback;
+    }
 
-            constructor(executor = () => {}) {
-                super((resolve, reject) => {
-                    return executor(resolve, reject);
-                })
+    _branch(last, fallback) {
+        return new Matcher(last, fallback);
+    }
 
-                this._caseTag = [];
-                this._caseFunc = [];
-                this.onRejected = () => {};
-                this._switch = () => {};
-                this._default = () => {};
+    #add(matches, expected, handler = noop) {
+        // Immutable branches share their prefix without copying an array on every addition.
+        return this._branch({ matches, expected, handler, previous: this.#last }, this.#fallback);
+    }
 
-            }
+    case(expected, handler) {
+        return this.#add(looseEqual, expected, handler);
+    }
 
-            case (_case, _cb = () => {}) {
-                if (!!_case || _case === 0) {
-                    this._caseTag.push({ c: "==", case: _case });
-                    this._caseFunc.push(_cb);
-                }
-                return this;
-            }
+    strictCase(expected, handler) {
+        return this.#add(strictEqual, expected, handler);
+    }
 
-            caseGreater(_case, _cb = () => {}) {
-                if (!!_case || _case === 0) {
-                    this._caseTag.push({ c: ">", case: _case });
-                    this._caseFunc.push(_cb);
-                }
-                return this;
-            }
+    caseGreater(limit, handler) {
+        return this.#add(greater, limit, handler);
+    }
 
-            caseLess(_case, _cb = () => {}) {
-                if (!!_case || _case === 0) {
-                    this._caseTag.push({ c: "<", case: _case });
-                    this._caseFunc.push(_cb);
-                }
-                return this;
-            }
+    caseLess(limit, handler) {
+        return this.#add(less, limit, handler);
+    }
 
-            strictCase(_case, _cb = () => {}) {
-                if (!!_case || _case === 0) {
-                    this._caseTag.push({ c: "===", case: _case });
-                    this._caseFunc.push(_cb);
-                }
-                return this;
-            }
+    when(predicate, handler) {
+        if (typeof predicate !== "function") throw new TypeError("Expected a predicate function");
+        return this.#add(check, predicate, handler);
+    }
 
-            default (_cb = () => {}) {
-                this._default = _cb;
-                return this;
-            }
-
-            //This function executes the case conditions
-            switch (onFulfilled = () => {}, onRejected = () => {}) {
-                let scope = this;
-                this.then(comparator => {
-                    try {
-                        let _switch = () => {};
-
-                        if (scope._caseTag.length !== 0) {
-                            _switch = (scope._caseFunc.filter((tag, index) => {
-                                switch (scope._caseTag[index].c) {
-                                    case "==":
-                                        return scope._caseTag[index].case == comparator;
-                                    case "===":
-                                        return scope._caseTag[index].case === comparator;
-                                    case ">":
-                                        return scope._caseTag[index].case > comparator;
-                                    case "<":
-                                        return scope._caseTag[index].case < comparator;
-                                }
-                            }))[0] || this.default; //Get the first function that fulfills the condition
-
-                        }
-                        onFulfilled(_switch());
-
-                    } catch (err) {
-                        if (onRejected) onRejected(err);
-                        else {
-                            scope.onRejected(err);
-                        };
-                    }
-                });
-
-                return this;
-            } catch (onRejected = () => {}) {
-                this.onRejected = onRejected;
-                return this;
-            }
-
+    caseObject(pattern, handler) {
+        const prototype = pattern && typeof pattern === "object" ? Object.getPrototypeOf(pattern) : undefined;
+        if (prototype !== Object.prototype && prototype !== null) {
+            throw new TypeError("Expected a plain object pattern");
         }
+        const entries = Reflect.ownKeys(pattern)
+            .filter(key => Object.prototype.propertyIsEnumerable.call(pattern, key))
+            .map(key => [key, pattern[key]]);
+        return this.#add(matchesProperties, entries, handler);
+    }
 
-        return sPromise;
+    caseProperty(key, expected, handler) {
+        return this.#add(matchesProperties, [[key, expected]], handler);
+    }
 
-    } else throw new Error("sPromise : Promises are not Supported!");
+    default(handler = noop) {
+        return this._branch(this.#last, handler);
+    }
 
-})();
+    compile() {
+        const cases = [];
+        for (let rule = this.#last; rule; rule = rule.previous) cases.push(rule);
+        cases.reverse();
+        const fallback = this.#fallback;
+        function dispatch(value, start) {
+            for (let i = start; i < cases.length; i++) {
+                const { matches, expected, handler } = cases[i];
+                const matched = matches(value, expected);
+                if (matched === true) return handler(value);
+                if (matched === false) continue;
+
+                // Resume only after this predicate settles. Later checks may have side effects.
+                return Promise.resolve(matched).then(ok => {
+                    if (typeof ok !== "boolean") throw new TypeError("A predicate must return a boolean");
+                    return ok ? handler(value) : dispatch(value, i + 1);
+                });
+            }
+            return fallback(value);
+        }
+        return value => dispatch(value, 0);
+    }
+}
+
+class PendingSwitch extends Matcher {
+    #source;
+
+    constructor(source, last, fallback) {
+        super(last, fallback);
+        this.#source = source;
+    }
+
+    _branch(last, fallback) {
+        return new PendingSwitch(this.#source, last, fallback);
+    }
+
+    switch(onFulfilled, onRejected) {
+        const result = this.#source.then(this.compile());
+        if (onFulfilled === undefined && onRejected === undefined) return result;
+        return result.then(onFulfilled, onRejected);
+    }
+}
+
+// The promise itself holds no cases. Each branch gets its own registrations.
+class SwPromise extends Promise {
+    static matcher() {
+        return new Matcher();
+    }
+
+    case(expected, handler) {
+        return new PendingSwitch(this).case(expected, handler);
+    }
+
+    strictCase(expected, handler) {
+        return new PendingSwitch(this).strictCase(expected, handler);
+    }
+
+    caseGreater(limit, handler) {
+        return new PendingSwitch(this).caseGreater(limit, handler);
+    }
+
+    caseLess(limit, handler) {
+        return new PendingSwitch(this).caseLess(limit, handler);
+    }
+
+    when(predicate, handler) {
+        return new PendingSwitch(this).when(predicate, handler);
+    }
+
+    caseObject(pattern, handler) {
+        return new PendingSwitch(this).caseObject(pattern, handler);
+    }
+
+    caseProperty(key, expected, handler) {
+        return new PendingSwitch(this).caseProperty(key, expected, handler);
+    }
+
+    default(handler) {
+        return new PendingSwitch(this).default(handler);
+    }
+
+    switch(onFulfilled, onRejected) {
+        return new PendingSwitch(this).switch(onFulfilled, onRejected);
+    }
+}
+
+module.exports = SwPromise;

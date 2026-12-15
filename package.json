@@ -1,6 +1,6 @@
 {
     "name": "@its2uraps/swpromise",
-    "version": "2.0.0-beta.1",
+    "version": "2.0.0",
     "description": "Reusable switch cases for promises and plain values, with async predicates, object matching and TypeScript inference.",
     "main": "index.js",
     "types": "index.d.ts",

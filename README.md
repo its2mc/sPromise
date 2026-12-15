@@ -4,12 +4,15 @@ Route a value to the first matching handler. Use the same rules in a native
 promise chain, in a SwPromise chain, or as an ordinary JavaScript function.
 SwPromise includes TypeScript declarations and has no runtime dependencies.
 
-## Try the v2 beta
+## Install
 
-The package name stays `@its2uraps/swpromise`. The examples below use the
-v2 API. The 1.x release lacks the new matcher and types.
-From this checkout, run `node examples/routing.js` without installing anything.
-After the beta is published, install it with `npm install @its2uraps/swpromise@beta`.
+```sh
+npm install @its2uraps/swpromise
+```
+
+Upgrading from 1.x? Read the [migration notes](#migrating-from-1x) before
+updating existing chains. Run `node examples/routing.js` from this checkout
+to try the routing example without installing any dependencies.
 
 ```js
 const SwPromise = require("@its2uraps/swpromise");
